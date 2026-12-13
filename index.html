@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EXOGENESIS: Beyond the Veil</title>
+  <meta name="claude:search" content="EXOGENESIS: Beyond the Veil is a sci-fi exploration and incremental colony game. Walk a glowing crystalline alien world, mine ore and crystal, build and upgrade automated rigs, smelters, labs and drone bays, research technologies, uncover an ancient relic and trigger a cinematic Rebirth prestige. Top-down painted canvas world with a restrained instrument-style interface; similar to idle factory and automation games." />
+  <meta name="description" content="A stranded explorer transforms an alien world. Exploration, automation, and layered prestige." />
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="ui">
+    <div id="hud" class="hidden">
+      <div id="res-strip"></div>
+      <div id="power"></div>
+      <div id="top-right">
+        <div id="clock"></div>
+        <div id="menu-buttons"></div>
+      </div>
+      <div id="minimap-wrap"><canvas id="minimap" width="336" height="336"></canvas><div id="minimap-label">VEYRATH</div></div>
+      <div id="objective"></div>
+      <div id="prompt"></div>
+      <div id="buildbar"></div>
+      <div id="build-tip"></div>
+      <div id="inspect"></div>
+      <div id="toasts"></div>
+      <div id="transmission"></div>
+      <div id="floats"></div>
+    </div>
+    <div id="banner"></div>
+    <div id="modal-root"></div>
+    <div id="title"></div>
+    <div id="intro"></div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
