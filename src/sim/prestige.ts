@@ -1,5 +1,5 @@
 import { BUILDINGS, type BuildingType } from '../data/buildings';
-import { MEMORY_RESEARCH } from '../data/research';
+import { DRYDOCK_RESEARCH, MEMORY_RESEARCH } from '../data/research';
 import { type GameState, upg, zeroRes } from '../core/state';
 import { shardPreview } from './economy';
 
@@ -33,6 +33,15 @@ export function performRebirth(s: GameState): RebirthSummary {
     .slice(0, 8)
     .map((b) => ({ type: b.type, tx: b.tx, ty: b.ty }));
 
+  // Drydock Memory keeps the ship (docked, refuelled from nothing) and remembers where its pad stood.
+  const pad = s.buildings.find((b) => b.type === 'shipyard');
+  if (upg(s, 'drydock') && s.ship) {
+    s.ship.site = null; s.ship.cargo = {};
+    s.space.padAt = pad ? { tx: pad.tx, ty: pad.ty } : s.space.padAt;
+  } else {
+    s.ship = null;
+  }
+
   resetCycle(s);
   return summary;
 }
@@ -50,12 +59,14 @@ export function resetCycle(s: GameState) {
   const keep = { tutorialDone: !!s.flags.tutorialDone };
   s.flags = { ...keep };
   s.run = { produced: zeroRes(), manualMined: 0, scans: 0 };
+  s.space.mined = {};
 }
 
 /** Apply lattice bonuses at the start of a cycle (research only; buildings are placed by the world). */
 export function applyCycleStart(s: GameState) {
   if (upg(s, 'memory')) for (const r of MEMORY_RESEARCH) if (!s.research.includes(r)) s.research.push(r);
   if (upg(s, 'recall')) s.flags.relicKnown = true;
+  if (upg(s, 'drydock')) for (const r of DRYDOCK_RESEARCH) if (!s.research.includes(r)) s.research.push(r);
   if (s.prestige.rebirths > 0) { s.res.ore += 20 * s.prestige.rebirths; s.res.crystal += 10 * s.prestige.rebirths; }
 }
 

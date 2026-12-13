@@ -28,6 +28,20 @@ npm run build:single   # one self-contained HTML file in dist-single/
 | Zoom | mouse wheel, + / − |
 | Menu | Esc |
 
+**Spaceflight** (after the first Rebirth → Astronautics → Launch Complex):
+
+| Action | Default |
+|---|---|
+| Board ship | E at the pad |
+| Climb / brake (surface) · drift | Space · WASD |
+| Thrust · brake · turn (space) | W · S · A/D |
+| Boost | Shift |
+| Interact (mine, interface, begin entry) | hold E |
+| Scan a body | Q |
+| Cycle target · autopilot | Tab · P |
+| Entry corridor | W/S |
+| Emergency recall (out of fuel) | R |
+
 All keys are rebindable in Settings.
 
 ## Docs

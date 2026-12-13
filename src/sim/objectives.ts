@@ -50,7 +50,34 @@ function droneish(s: GameState) {
 
 /** Advance past every objective already satisfied. Returns true if it changed. */
 export function updateObjectives(s: GameState): boolean {
+  const exp = updateExpedition(s);
   const start = s.objective;
   while (s.objective < OBJECTIVES.length - 1 && OBJECTIVES[s.objective].done(s)) s.objective++;
-  return s.objective !== start;
+  return s.objective !== start || exp;
+}
+
+/**
+ * The Expedition track runs alongside the colony objectives once the first Rebirth has happened.
+ * Its progress is persistent (space.track), so it is only ever taught once.
+ */
+export const EXPEDITION: Objective[] = [
+  { id: 'astro', title: 'Research Astronautics', hint: 'The collapse left a ship\'s design in quantum memory. Open the Datapad (R).', done: (s) => hasResearch(s, 'astronautics') || !!s.ship },
+  { id: 'pad', title: 'Build the Launch Complex', hint: 'A 4×4 site of clear ground near the colony.', done: (s) => built(s, 'shipyard') },
+  { id: 'assemble', title: 'Assemble a spacecraft', hint: 'Press E at the Launch Complex: a frame, an engine and a tank.', done: (s) => !!s.ship?.modules.frame && !!s.ship.modules.engine && !!s.ship.modules.tank },
+  { id: 'fuel', title: 'Make propellant', hint: 'Research Propellant Cracking and build a Propellant Cracker. The ship needs 12 to launch.',
+    done: (s) => (s.ship?.fuel ?? 0) + s.res.fuel >= 12, progress: (s) => `${Math.floor((s.ship?.fuel ?? 0) + s.res.fuel)} / 12` },
+  { id: 'launch', title: 'Leave Veyrath', hint: 'Board the ship (E at the pad) and hold Space to climb out of the atmosphere.', done: (s) => s.space.found.includes('orbit') },
+  { id: 'explore', title: 'Investigate the signal', hint: 'Something in orbit is transmitting. Select it with Tab and fly to it.', done: (s) => s.space.found.includes('warden') || s.space.found.includes('kestrel') },
+  { id: 'home', title: 'Come home', hint: 'Fly back to Veyrath, press E to begin entry and land on the Launch Complex pad.', done: (s) => !!s.flags.docked || s.space.flights > 1 },
+];
+
+export function expeditionActive(s: GameState): boolean {
+  return s.prestige.rebirths > 0 && s.space.track < EXPEDITION.length;
+}
+
+export function updateExpedition(s: GameState): boolean {
+  if (s.prestige.rebirths === 0) return false;
+  const start = s.space.track;
+  while (s.space.track < EXPEDITION.length && EXPEDITION[s.space.track].done(s)) s.space.track++;
+  return s.space.track !== start;
 }

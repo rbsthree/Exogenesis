@@ -3,11 +3,12 @@ import type { Cost } from './resources';
 export interface ResearchDef {
   id: string;
   name: string;
-  branch: 'energy' | 'industry' | 'logistics' | 'science' | 'relic';
+  branch: 'energy' | 'industry' | 'logistics' | 'science' | 'relic' | 'space';
   cost: Cost;
   requires: string[];
   /** Additional condition shown to the player. */
-  gate?: { flag: string; text: string };
+  /** Extra condition: a per-cycle flag, a number of Rebirths, or a persistent discovery in space. */
+  gate?: { flag?: string; rebirths?: number; found?: string; text: string };
   desc: string;
   unlocks: string;
   /** Grid position in the datapad (col,row). */
@@ -41,8 +42,25 @@ export const RESEARCH: ResearchDef[] = [
     desc: 'The artifact\'s inner lattice is a message. Or a manual.', unlocks: 'Translation of the Veil Shard' },
   { id: 'quantum', name: 'Quantum Field Theory', branch: 'relic', cost: { data: 250, alloy: 150 }, requires: ['decoding'], pos: [6, 2],
     desc: 'Matter is a remembered pattern. Patterns can be stored.', unlocks: 'Quantum Reactor · Rebirth', major: true },
+  { id: 'astronautics', name: 'Astronautics', branch: 'space', cost: { data: 120, alloy: 100 }, requires: ['tier2'], pos: [4, 4],
+    gate: { rebirths: 1, text: 'Requires one Rebirth' },
+    desc: 'The collapse left something behind in quantum memory: the shape of a ship.', unlocks: 'Launch Complex · Skiff Frame · Chemical Thruster · Saddle Tank · Cargo Pod', major: true },
+  { id: 'propellant', name: 'Propellant Cracking', branch: 'space', cost: { data: 50, alloy: 40 }, requires: ['astronautics'], pos: [5, 4],
+    desc: 'Lumen crystal, cracked under current, releases a violently energetic vapour.', unlocks: 'Propellant Cracker · Propellant' },
+  { id: 'thermalshield', name: 'Ceramic Shielding', branch: 'space', cost: { data: 90, alloy: 60 }, requires: ['astronautics'], pos: [5, 5],
+    desc: 'Fired Lumen tiles shed heat as light.', unlocks: 'Ceramic Heat Shield' },
+  { id: 'cryotanks', name: 'Insulated Tankage', branch: 'space', cost: { data: 140, alloy: 120 }, requires: ['propellant'], pos: [6, 4],
+    desc: 'Keep the propellant cold and you can carry far more of it.', unlocks: 'Long-Range Tank' },
+  { id: 'avionics', name: 'Warden Avionics', branch: 'space', cost: { data: 160, alloy: 80 }, requires: ['astronautics'], pos: [6, 5],
+    gate: { found: 'warden', text: 'Requires contact with the orbiting satellite' },
+    desc: 'The Warden\'s navigation lattice can be copied, if not understood.', unlocks: 'Deep Scanner · Warden Autopilot', major: true },
+  { id: 'iondrive', name: 'Lattice Ion Drive', branch: 'space', cost: { data: 220, alloy: 160 }, requires: ['avionics'], pos: [7, 5],
+    gate: { found: 'kestrel', text: 'Requires salvage from the derelict' },
+    desc: 'The derelict\'s drive is your own design, refined by someone who had a great deal more time.', unlocks: 'Lattice Ion Drive', major: true },
 ];
 
 export const RESEARCH_BY_ID: Record<string, ResearchDef> = Object.fromEntries(RESEARCH.map((r) => [r.id, r]));
 /** Research retained by the Quantum Memory lattice node. */
 export const MEMORY_RESEARCH = ['photovoltaics', 'metallurgy', 'haulers', 'fieldlab', 'resonance', 'capacitors'];
+/** Research retained by the Drydock lattice node. */
+export const DRYDOCK_RESEARCH = ['astronautics', 'propellant'];

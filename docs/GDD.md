@@ -8,7 +8,7 @@ The master creative direction is the project brief. This document records what h
 |---|---|
 | 1 — Foundational experience (Veyrath) | **Playable** |
 | 2 — Rebirth & industrial progression | **Playable** (first prestige layer complete) |
-| 3 — Spacecraft & spaceflight | Next |
+| 3 — Spacecraft & spaceflight | **Playable** (Veyrath orbit, round trip) |
 | 4–8 | Planned |
 
 ## The first milestone, as built (brief §39)
@@ -34,8 +34,31 @@ The master creative direction is the project brief. This document records what h
 - **Prestige is narrative.** The Shard is literally a manual for folding a colony into memory. The Lattice is what you carry. The world changes after each collapse.
 - **No punishment.** No combat, no decay, no destructive random events. Offline time is rewarded, with a summary.
 
-## Next: Phase 3 (spacecraft & spaceflight)
+## Phase 3, as built (spacecraft & spaceflight)
 
-- Launchpad and Ship Assembly Bay buildings (engines, tanks, hull, heat shield, cargo, scanner), modular and visible.
-- A Three.js flight scene: boarding → liftoff (dust, exhaust, colony shrinking) → atmospheric escape (clouds, sky darkening, curvature) → orbit with derelicts and asteroids → entry and landing.
-- Ignaros as the first destination (Phase 4), and a `PlanetDef` abstraction for palettes, field shaping, hazards and resources.
+The ship unlocks in the second cycle: **Astronautics** research is gated behind the first Rebirth, so spaceflight arrives as a new chapter rather than in the first half hour.
+
+1. **Build the Launch Complex** (4×4: pad, gantry, service arms, floodlights) and a **Propellant Refinery** that cracks Lumen into fuel.
+2. **Assemble the ship** in the shipyard. A labelled blueprint shows the craft, with modules in seven slots: frame, engine, tank, cargo, heat shield, scanner and avionics. Acceleration is thrust divided by mass, so every module is a trade between speed, range, cargo and protection. Installed modules change the ship's silhouette on the pad, in flight and in 3D.
+3. **Board and lift off.** Walk to the pad and press E. Hold Space to climb (or tap it to hover) and use WASD to drift. Dust, exhaust and shake are strongest at the pad, and the colony falls away beneath the ship.
+4. **Leave the atmosphere.** The view zooms out continuously: terrain becomes a far map, haze thickens, you punch through the cloud deck in a brief whiteout, and the planet's limb and stars appear. The scene then cuts to 3D for a reveal shot of Veyrath in daylight.
+5. **Fly in orbit** (Three.js, flight on a flat plane). W/S thrust and brake, A/D turn, Shift boosts. Destinations:
+   - the Shoal asteroid river: mine Ferrite and Lumen into cargo;
+   - the orbiting **Warden** satellite: unlocks avionics (scanner and autopilot) and a story beat;
+   - the **Silent Derelict**: carries your own registry and gives an ion-drive blueprint;
+   - Seren and Ignaros: survey scans;
+   - the hidden **Veil Echo**: needs a scanner, and gives Quantum Shards.
+6. **Autopilot** (P) flies to the Tab-selected target. It leads moving targets and holds station with the Warden.
+7. **Atmospheric entry.** Keep the nose in a wandering corridor with W/S. A heat shield widens the corridor. Failing skips you back to space with hull damage, never loss of the ship. Ignaros refuses entry without refractory shielding (Phase 4).
+8. **Landing.** The descent is a top-down approach with a pad beacon, a landing reticle and a landing computer that refuses water, rock and structures. Landing on the pad docks the ship: it unloads cargo and refuels from the colony store. Landing in the open parks the ship there, and you can board it again from that spot.
+9. **Running out of fuel** offers an emergency recall (R) that costs half the cargo and some hull.
+
+**Prestige tie-in.** The **Drydock Memory** Lattice node keeps the ship and the pad through a Rebirth. Space discoveries are permanent.
+
+**Flight and the colony.** The colony keeps running during flight. Opening a log or the shipyard pauses the flight itself.
+
+## Next: Phase 4 (Ignaros)
+
+- A `PlanetDef` abstraction: palette, field shaping, hazards and resources.
+- Landing on Ignaros: heat management, geothermal power and metallurgy.
+- Interplanetary cargo, then automated routes.

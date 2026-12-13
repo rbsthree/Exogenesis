@@ -62,6 +62,9 @@ export function migrate(obj: unknown): GameState | null {
     prestige: { ...base.prestige, ...(s.prestige ?? {}), upgrades: { ...(s.prestige?.upgrades ?? {}) } },
     run: { ...base.run, ...(s.run ?? {}), produced: { ...base.run.produced, ...(s.run?.produced ?? {}) } },
     flags: { ...(s.flags ?? {}) },
+    // v2: spacecraft + persistent space knowledge
+    ship: s.ship ? { ...s.ship, cargo: { ...(s.ship.cargo ?? {}) }, modules: { ...(s.ship.modules ?? {}) } } : null,
+    space: { ...base.space, ...(s.space ?? {}), mined: { ...(s.space?.mined ?? {}) } },
     version: SAVE_VERSION,
   };
   for (const k of Object.keys(merged.res) as (keyof GameState['res'])[]) if (!isFinite(merged.res[k])) merged.res[k] = 0;

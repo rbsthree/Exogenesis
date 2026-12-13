@@ -1,7 +1,7 @@
 import type { Cost, ResId } from './resources';
 
 export type BuildingType =
-  | 'pod' | 'rig' | 'harvester' | 'solar' | 'battery' | 'smelter' | 'lab' | 'dronebay' | 'excavator' | 'reactor';
+  | 'pod' | 'rig' | 'harvester' | 'solar' | 'battery' | 'smelter' | 'lab' | 'dronebay' | 'excavator' | 'reactor' | 'refinery' | 'shipyard';
 
 export interface TierDef {
   name: string;
@@ -111,6 +111,18 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     type: 'reactor', name: 'Quantum Reactor', w: 3, h: 3, placement: 'free', unlock: 'quantum', hotkey: 9, costGrowth: 1, max: 1, role: 'Rebirth',
     tiers: [{ name: 'Quantum Reactor', power: 18, cost: { alloy: 300, crystal: 120, relic: 1 }, desc: 'Built around the Veil Shard. When charged, it collapses everything you have built into quantum memory.' }],
   },
+  refinery: {
+    type: 'refinery', name: 'Propellant Cracker', w: 2, h: 2, placement: 'free', unlock: 'propellant', costGrowth: 1.3, role: 'Lumen → Propellant',
+    tiers: [
+      { name: 'Propellant Cracker', input: { crystal: 0.8 }, output: { res: 'fuel', rate: 0.6 }, power: 5, cost: { alloy: 40, crystal: 30 }, desc: 'Cracks Lumen crystal under high current into a volatile propellant vapour, then chills it to liquid.' },
+      { name: 'Fractional Column', input: { crystal: 2 }, output: { res: 'fuel', rate: 1.8 }, power: 10, cost: { alloy: 120, crystal: 60 }, requires: 'tier2', desc: 'A tall distillation column separates propellant by grade.' },
+      { name: 'Resonant Cracker', input: { crystal: 5 }, output: { res: 'fuel', rate: 5 }, power: 22, cost: { alloy: 300, crystal: 150 }, requires: 'tier3', desc: 'Shatters crystal at its resonant frequency for near-perfect yield.' },
+    ],
+  },
+  shipyard: {
+    type: 'shipyard', name: 'Launch Complex', w: 4, h: 4, placement: 'free', unlock: 'astronautics', costGrowth: 1, max: 1, role: 'Spacecraft assembly · launch · refuelling',
+    tiers: [{ name: 'Launch Complex', power: 3, cost: { alloy: 150, crystal: 60 }, desc: 'A blast pad, an assembly gantry and a fuel line. Your ship is built, refuelled, repaired and unloaded here.' }],
+  },
 };
 
-export const BUILD_ORDER: BuildingType[] = ['rig', 'solar', 'smelter', 'dronebay', 'lab', 'harvester', 'battery', 'excavator', 'reactor'];
+export const BUILD_ORDER: BuildingType[] = ['rig', 'solar', 'smelter', 'dronebay', 'lab', 'harvester', 'battery', 'excavator', 'reactor', 'refinery', 'shipyard'];

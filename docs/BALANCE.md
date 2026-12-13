@@ -34,3 +34,20 @@ Shards per Rebirth: about 7–9. The first Lattice purchases (1–2 shards each)
 - The late cycle is alloy-gated by the reactor (300 alloy, 120 Lumen). If playtests show a dull wait, lower the reactor cost or add an alloy-focused research node.
 - Labs compete with the excavator and reactor for Lumen. This is intentional (the inspector shows "Waiting for Lumen Crystal"), but watch for frustration.
 - Offline progress is capped at 8 h. Lattice nodes that raise the cap are planned.
+
+## Spaceflight (Phase 3)
+
+| Quantity | Value / formula |
+|---|---|
+| Ship mass | Σ module mass + fuel × 0.01 + cargo × 0.006 (tonnes) |
+| Acceleration | Σ thrust / mass |
+| Launch minimum | 12 propellant (`LAUNCH_FUEL`) |
+| Skiff + chemical thruster + saddle tank | orbit in about 5–18 s on 60 propellant (tested) |
+| Propellant Refinery T1/T2/T3 | 0.8 → 0.6, 2 → 1.8, 5 → 5 crystal → fuel per s |
+| Mining in space | 9 units/s into cargo while E is held |
+| Entry corridor half-width | 0.16 + 0.14 × heat rating |
+| Failed entry | +0.25 hull damage, ship skips back to space |
+| Hard landing (over 40 m/s) | min(0.35, excess × 4 + 0.1) hull damage |
+| Hull repair | 80 alloy per full hull |
+| Emergency recall | loses half the cargo, −10% hull |
+| Rewards | Warden +150 data · Derelict up to 150 alloy + ion blueprint · Veil Echo +2 Quantum Shards · surveys +60/+120 data |

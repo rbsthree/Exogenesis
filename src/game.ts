@@ -10,6 +10,8 @@ import { RESEARCH_BY_ID } from './data/research';
 import type { ResId } from './data/resources';
 import { LATTICE_BY_ID } from './data/upgrades';
 import { Input } from './input/input';
+import { FlightDirector } from './flight/director';
+import { canLaunch, installModule, refuel, repair } from './sim/ship';
 import { Renderer } from './render/renderer';
 import { RebirthFX } from './render/rebirth';
 import { SaveManager } from './save/save';
@@ -25,10 +27,10 @@ import { Player } from './world/player';
 import { centerOf, World } from './world/world';
 import { type Prop, type ResourceNode, WORLD_H, WORLD_W } from './world/worldgen';
 
-export type Mode = 'title' | 'play' | 'rebirth' | 'lattice';
+export type Mode = 'title' | 'play' | 'rebirth' | 'lattice' | 'flight';
 
 export interface Interactable {
-  kind: 'node' | 'building' | 'prop';
+  kind: 'node' | 'building' | 'prop' | 'ship';
   x: number; y: number;
   node?: ResourceNode;
   building?: Building;
@@ -54,6 +56,7 @@ export class Game {
   input: Input;
   renderer: Renderer;
   ui: UI;
+  director: FlightDirector;
   rebirth: RebirthFX | null = null;
   mode: Mode = 'title';
   cam = { x: 0, y: 0, zoom: 1.4, target: 1.4, shake: 0 };
@@ -75,6 +78,8 @@ export class Game {
   constructor(public canvas: HTMLCanvasElement) {
     this.input = new Input(canvas, () => this.settings);
     this.renderer = new Renderer(this, canvas);
+    this.director = new FlightDirector(this, document.getElementById('space') as HTMLCanvasElement);
+    window.addEventListener('resize', () => this.director.space.resize());
     this.ui = new UI(this);
     setNotation(this.settings.notation);
     this.fx.reduced = this.settings.reducedMotion;
@@ -83,8 +88,8 @@ export class Game {
     this.loadWorld();
     this.cam.x = this.player.x + 120; this.cam.y = this.player.y - 230;
     this.ui.showTitle(!!saved);
-    window.addEventListener('beforeunload', () => { if (this.mode === 'play') this.save(); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this.mode === 'play') this.save(); });
+    window.addEventListener('beforeunload', () => { if (this.mode === 'play' || this.mode === 'flight') this.save(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && (this.mode === 'play' || this.mode === 'flight')) this.save(); });
     requestAnimationFrame(this.frame);
   }
 
@@ -171,7 +176,9 @@ export class Game {
     this.time += dt;
     this.input.pollGamepad();
     if (!this.paused) this.update(dt);
-    this.renderer.render(dt);
+    const in3D = this.mode === 'flight' && this.director.is3D() && this.director.space.ready;
+    document.body.classList.toggle('in-space', in3D);
+    if (in3D) this.director.render3D(dt); else this.renderer.render(dt);
     this.ui.update(dt);
     this.input.endFrame();
     requestAnimationFrame(this.frame);
@@ -197,20 +204,27 @@ export class Game {
       if (this.input.hit('cancel') || this.input.key('Space') || this.input.mouse.clicked) fx.skip();
       return;
     }
+    if (this.mode === 'flight') {
+      s.played += dt; s.runTime += dt; s.clock += dt;
+      if (this.input.hit('cancel')) this.ui.escape();
+      else if (this.input.hit('archive') && !this.ui.modalOpen()) this.ui.openArchive();
+      this.director.update(dt);
+      this.simEconomy(dt);
+      this.swarm.sync(s);
+      this.swarm.update(dt, s, this.world, this.fx, () => {});
+      this.fx.update(dt);
+      if (updateObjectives(s)) this.ui.objectiveChanged();
+      this.saveTimer += dt;
+      if (this.saveTimer > this.settings.autosaveSec) { this.saveTimer = 0; this.save(); }
+      return;
+    }
+    this.director.update(dt); // fades only
     if (this.mode !== 'play') return;
 
     s.played += dt; s.runTime += dt;
     s.clock += dt;
     this.handleInput(dt);
-
-    // fixed-step economy
-    this.acc += dt;
-    const ctx = this.world.econContext(s);
-    while (this.acc >= SIM_STEP) {
-      this.acc -= SIM_STEP;
-      const ev = econTick(s, SIM_STEP, ctx, { aggregateHauling: false });
-      for (const e of ev) this.onEconEvent(e, false);
-    }
+    this.simEconomy(dt);
 
     // construction
     for (const b of s.buildings) {
@@ -237,6 +251,17 @@ export class Game {
 
     this.saveTimer += dt;
     if (this.saveTimer > this.settings.autosaveSec) { this.saveTimer = 0; this.save(); }
+  }
+
+  /** Fixed-step colony economy. Keeps running while the player is away flying. */
+  simEconomy(dt: number) {
+    this.acc += dt;
+    const ctx = this.world.econContext(this.s);
+    while (this.acc >= SIM_STEP) {
+      this.acc -= SIM_STEP;
+      const ev = econTick(this.s, SIM_STEP, ctx, { aggregateHauling: false });
+      for (const e of ev) this.onEconEvent(e, false);
+    }
   }
 
   // ---------------- input & interaction ----------------
@@ -297,9 +322,13 @@ export class Game {
     if (this.near) {
       const n = this.near;
       if (n.kind === 'node' && n.action && holdE) this.mineTick(dt, n);
+      else if (n.kind === 'ship' && tapE) this.director.board();
       else if (n.kind === 'building' && tapE) {
         const b = n.building!;
-        if (tierDef(b).buffer !== undefined && b.buffer >= 1) this.collectFrom(b, 9999);
+        if (b.type === 'shipyard') {
+          if (this.s.ship && !this.s.ship.site && canLaunch(this.s) === 'ok') this.director.board();
+          else this.ui.openShipyard();
+        } else if (tierDef(b).buffer !== undefined && b.buffer >= 1) this.collectFrom(b, 9999);
         else this.inspectId = b.id;
       } else if (n.kind === 'prop' && tapE && n.prop?.discovery && this.s.logs.includes(this.logIdFor(n.prop.discovery))) {
         this.ui.openLog(this.logIdFor(n.prop.discovery));
@@ -343,10 +372,16 @@ export class Game {
       const r = (def.w * TILE) / 2 + 22;
       const d = Math.hypot(c.x - px, c.y - py);
       if (d > r + 10) continue;
-      const it: Interactable = { kind: 'building', x: c.x, y: c.y, building: b, label: tierDef(b).name,
-        action: tierDef(b).buffer !== undefined && b.buffer >= 1 ? `Collect hopper (${Math.floor(b.buffer)})` : 'Inspect' };
+      let action = tierDef(b).buffer !== undefined && b.buffer >= 1 ? `Collect hopper (${Math.floor(b.buffer)})` : 'Inspect';
+      if (b.type === 'shipyard' && b.build >= 1) action = this.s.ship && !this.s.ship.site && canLaunch(this.s) === 'ok' ? 'Board ship' : 'Open shipyard';
+      const it: Interactable = { kind: 'building', x: c.x, y: c.y, building: b, label: tierDef(b).name, action };
       const dd = Math.max(0, d - r + range * 0.6) ** 2;
       if (dd < bd) { bd = dd; best = it; }
+    }
+    const site = this.s.ship?.site;
+    if (site) {
+      const d = (site.x - px) ** 2 + (site.y - 20 - py) ** 2;
+      if (d < 70 * 70) { bd = 0; best = { kind: 'ship', x: site.x, y: site.y, label: 'EX-1', action: 'Board ship' }; }
     }
     const props: Prop[] = [];
     this.world.propsIn(px - 90, py - 90, px + 90, py + 90, props, this.s);
@@ -538,7 +573,7 @@ export class Game {
   }
 
   deconstruct(b: Building) {
-    if (b.type === 'pod' || b.type === 'excavator' || b.type === 'reactor') return;
+    if (b.type === 'pod' || b.type === 'excavator' || b.type === 'reactor' || b.type === 'shipyard') return;
     const def = BUILDINGS[b.type];
     this.world.unstamp(b);
     this.s.buildings = this.s.buildings.filter((q) => q !== b);
@@ -550,6 +585,18 @@ export class Game {
     this.world.rebuildOccupancy(this.s);
     this.renderer.onBuildingsChanged();
   }
+
+  // ---------------- spacecraft ----------------
+  installModule(id: string): boolean {
+    if (!installModule(this.s, id)) return false;
+    this.audio.play('upgrade');
+    const pad = this.s.buildings.find((b) => b.type === 'shipyard');
+    if (pad) { const c = centerOf(pad); this.fx.burst(c.x, c.y - 30, 40, '#ffd08a', 110); }
+    refuel(this.s);
+    return true;
+  }
+  shipRefuel() { const n = refuel(this.s); if (n > 0) { this.audio.play('collect'); this.ui.toast(`Refuelled: +${Math.floor(n)} propellant.`, 'good'); } }
+  shipRepair() { if (repair(this.s)) { this.audio.play('upgrade'); this.ui.toast('Hull repaired.', 'good'); } else this.audio.play('error'); }
 
   // ---------------- research ----------------
   doResearch(id: string) {
@@ -640,6 +687,12 @@ export class Game {
           b.build = 0.05;
         }
       }
+    }
+    // Drydock Memory: the Launch Complex re-forms around the surviving ship
+    if (s.ship && s.space.padAt) {
+      const { tx, ty } = s.space.padAt;
+      if (!this.world.placementError(s, 'shipyard', tx, ty, true)) this.addBuilding('shipyard', tx, ty, true);
+      else s.ship = null;
     }
     this.world.rebuildOccupancy(s);
     this.swarm.drones = []; this.swarm.sync(s);

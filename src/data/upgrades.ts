@@ -30,6 +30,8 @@ export const LATTICE: LatticeNode[] = [
     desc: '+30% Quantum Shards from each Rebirth, per level.' },
   { id: 'recall', name: 'Deep Recall', kind: 'knowledge', maxLevel: 1, cost: () => 4, requires: ['echo', 'sight'], pos: [3, 2],
     desc: 'The anomaly is known from the start; excavation is 3× faster; the Reactor costs 40% less.' },
+  { id: 'drydock', name: 'Drydock Memory', kind: 'automation', maxLevel: 1, cost: () => 3, requires: ['echo'], pos: [2, 3],
+    desc: 'Your spacecraft survives Rebirth. The Launch Complex re-forms around it, and Astronautics and Propellant Cracking are remembered.' },
 ];
 
 export const LATTICE_BY_ID: Record<string, LatticeNode> = Object.fromEntries(LATTICE.map((n) => [n.id, n]));

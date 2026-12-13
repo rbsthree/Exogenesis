@@ -7,12 +7,13 @@
 | @fontsource/chakra-petch | SIL OFL 1.1 (font), MIT (package) | Display typography |
 | @fontsource/ibm-plex-sans | SIL OFL 1.1 / MIT | Body typography |
 | @fontsource/ibm-plex-mono | SIL OFL 1.1 / MIT | Numeric typography |
+| three | MIT | 3D spaceflight renderer |
 
 OFL fonts may be bundled and sold with software. They may not be sold on their own.
 
 ## Build-time only (not shipped)
 
-TypeScript (Apache-2.0), Vite (MIT), vite-plugin-singlefile (MIT), Vitest (MIT).
+TypeScript (Apache-2.0), @types/three (MIT), Vite (MIT), vite-plugin-singlefile (MIT), Vitest (MIT).
 
 ## Art & audio
 

@@ -12,7 +12,11 @@ import {
   buildCost, canAfford, computePower, energyCap, isUnlocked, netRates, nextShardHint, powerSnapshot, researchState,
   shardPreview, sunLevel, tierDef, upgradeCost,
 } from '../sim/economy';
-import { OBJECTIVES } from '../sim/objectives';
+import { EXPEDITION, expeditionActive, OBJECTIVES } from '../sim/objectives';
+import { MODULES, MODULE_BY_ID, SLOT_INFO, SLOTS } from '../data/ship';
+import { canInstall, canLaunch, cargoTotal, LAUNCH_FUEL, LAUNCH_MSG, moduleIn, repairCost, shipStats } from '../sim/ship';
+import { drawShip2D } from '../render/ship2d';
+import { FlightHUD } from './flighthud';
 import { centerOf } from '../world/world';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -44,9 +48,13 @@ export class UI {
   private researchSel: string | null = null;
   private latticeSel: string | null = null;
   private latticeFromRebirth = false;
+  private flightHud: FlightHUD;
+  private shipyardTick = 0;
+  private shipyardKey = '';
 
   constructor(private game: Game) {
     this.mm = ($('minimap') as HTMLCanvasElement).getContext('2d')!;
+    this.flightHud = new FlightHUD(game);
     // Delegated actions survive innerHTML rebuilds (pointerdown so periodic refresh can't eat clicks).
     document.addEventListener('pointerdown', (e) => {
       const el = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
@@ -132,6 +140,17 @@ export class UI {
       case 'rebind': this.rebind(arg as Action); break;
       case 'resetKeys': g.settings.keys = defaultSettings().keys; g.saveSettings(); this.openSettings(); break;
       case 'skipIntro': this.endIntro(); break;
+      case 'shipyard': this.openShipyard(); break;
+      case 'install': {
+        const id = arg;
+        if (g.installModule(id)) { this.toast(`<b>${MODULE_BY_ID[id].name}</b> installed.`, 'good'); }
+        else g.audio.play('error');
+        this.openShipyard();
+        break;
+      }
+      case 'refuel': g.shipRefuel(); this.openShipyard(); break;
+      case 'repair': g.shipRepair(); this.openShipyard(); break;
+      case 'launch': this.closeModals(); g.director.board(); break;
     }
   }
 
@@ -200,7 +219,13 @@ export class UI {
   update(dt: number) {
     const g = this.game;
     this.updateFloats(dt);
+    this.flightHud.update(dt);
     $('hud').classList.toggle('cinematic', g.mode === 'rebirth');
+    if (g.mode === 'flight') {
+      this.tick += dt;
+      if (this.tick >= 0.1) { this.tick = 0; if (this.transTimer > 0) { this.transTimer -= 0.1; if (this.transTimer <= 0) $('transmission').classList.remove('show'); } }
+      return;
+    }
     if (g.mode !== 'play') return;
     this.tick += dt;
     this.updatePrompt();
@@ -215,6 +240,7 @@ export class UI {
     this.renderInspect();
     if (this.minimapOn) g.renderer.drawMinimap(this.mm, 336);
     if (this.modal === 'research') this.updateResearchAfford();
+    if (this.modal === 'shipyard') { this.shipyardTick += 0.1; if (this.shipyardTick > 0.5) { this.shipyardTick = 0; this.openShipyard(true); } }
     this.updateMenuButtons();
     g.audio.update(this.machineProximity(), false);
     g.audio.intensity = Math.min(1, g.s.buildings.length / 20);
@@ -247,6 +273,7 @@ export class UI {
     if (r === 'alloy') return hasResearch(s, 'metallurgy') || s.res.alloy > 0;
     if (r === 'data') return s.res.data > 0 || s.research.length > 0 || s.run.scans > 0;
     if (r === 'relic') return s.res.relic > 0 || !!s.flags.artifactFound;
+    if (r === 'fuel') return s.res.fuel > 0 || hasResearch(s, 'propellant');
     return false;
   }
 
@@ -339,7 +366,14 @@ export class UI {
       this.lastObjective = s.objective;
     }
     const hint = o.hint.replace(/\b([1-9]|E|Q|R|B|J|L)\b(?= |\)|,|\.|$)/g, (m) => (m.length === 1 && /[A-Z1-9]/.test(m) ? `<kbd>${m}</kbd>` : m));
-    el.innerHTML = `<div class="label">Objective</div><div class="title">${o.title}</div><div class="hint">${hint}</div>${prog ? `<div class="prog">${prog}</div>` : ''}`;
+    let exp = '';
+    if (expeditionActive(s)) {
+      const e = EXPEDITION[s.space.track];
+      const ep = e.progress?.(s) ?? '';
+      exp = `<div class="exp"><div class="label">Expedition</div><div class="title">${e.title}</div><div class="hint">${e.hint.replace(/\b(E|R|Tab|Space)\b/g, '<kbd>$1</kbd>')}</div>${ep ? `<div class="prog">${ep}</div>` : ''}</div>`;
+    }
+    const html = `<div class="label">Objective</div><div class="title">${o.title}</div><div class="hint">${hint}</div>${prog ? `<div class="prog">${prog}</div>` : ''}${exp}`;
+    if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
   }
 
   toggleMinimap() { this.minimapOn = !this.minimapOn; $('minimap-wrap').classList.toggle('hidden', !this.minimapOn); }
@@ -370,7 +404,7 @@ export class UI {
     $('buildbar').innerHTML = unlocked.map((t) => {
       const def = BUILDINGS[t];
       return `<div class="bb-slot ${g.buildType === t ? 'active' : ''}" data-act="build" data-arg="${t}" data-hover="build" id="bb-${t}">
-        <span class="bb-key">${def.hotkey}</span>${this.seenBuild.has(t) || t === 'rig' ? '' : '<i class="bb-new"></i>'}
+        <span class="bb-key">${def.hotkey ?? ''}</span>${this.seenBuild.has(t) || t === 'rig' ? '' : '<i class="bb-new"></i>'}
         <span class="bb-name">${def.name.replace(' ', '<br>')}</span></div>`;
     }).join('');
     for (const t of unlocked) {
@@ -473,6 +507,13 @@ export class UI {
         <div style="color:var(--ink-faint);font-size:.88em;line-height:1.45;margin-top:.2em">From ${fmt(s.run.produced.alloy)} alloy and ${fmt(s.run.produced.data)} data refined this cycle. ${hint > 0 ? `≈${fmt(hint)} more alloy for the next shard.` : ''}</div>
         <div class="actions"><button class="btn quantum" data-act="rebirthConfirm" ${b.progress < 1 ? 'disabled' : ''}>${b.progress < 1 ? `Charging… ${Math.floor(b.progress * 100)}%` : 'Initiate Rebirth…'}</button></div></div>`;
     }
+    if (b.type === 'shipyard' && b.build >= 1) {
+      const ship = s.ship;
+      const st = shipStats(ship);
+      extra = `<div class="section"><div class="label">Spacecraft</div>
+        <div style="color:var(--ink-dim);margin-top:.3em;line-height:1.45">${!ship ? 'No frame assembled yet.' : ship.site ? 'Landed away from the pad.' : `${st.flightReady ? 'Flight-ready' : 'Incomplete'} · propellant ${Math.floor(ship.fuel)}/${st.fuelCap} · hull ${Math.round(ship.hull * 100)}%`}</div>
+        <div class="actions"><button class="btn primary" data-act="shipyard">Open shipyard</button>${ship && !ship.site && canLaunch(s) === 'ok' ? '<button class="btn quantum" data-act="launch">Board &amp; launch</button>' : ''}</div></div>`;
+    }
     let upg2 = '';
     if (next && upCost) {
       const gated = next.requires && !hasResearch(s, next.requires);
@@ -481,20 +522,20 @@ export class UI {
         <div class="desc">${next.desc}</div></div>`;
     }
     const canUp = !!(next && upCost && (!next.requires || hasResearch(s, next.requires)) && canAfford(s, upCost));
-    const key = [b.id, b.tier, b.enabled, b.status, Math.floor(b.buffer), Math.round((b.rate ?? 0) * 10), canUp, Math.floor(b.progress * 100), b.type === 'reactor' ? shardPreview(s) : 0, Math.floor(s.res.ore / 5), Math.floor(s.res.alloy / 5), Math.floor(s.res.crystal / 5)].join('|');
+    const key = [b.id, b.tier, b.enabled, b.status, JSON.stringify(s.ship ?? 0).length, Math.floor(s.ship?.fuel ?? 0), Math.floor(b.buffer), Math.round((b.rate ?? 0) * 10), canUp, Math.floor(b.progress * 100), b.type === 'reactor' ? shardPreview(s) : 0, Math.floor(s.res.ore / 5), Math.floor(s.res.alloy / 5), Math.floor(s.res.crystal / 5)].join('|');
     if (key === this.inspectKey) return;
     this.inspectKey = key;
     el.innerHTML = `<div class="head"><h3>${t.name}</h3><span class="tier">TIER ${ROMAN[b.tier]}</span></div>
       <div class="role">${def.role}</div>
       <div class="status ${statusCls}"><i class="dot"></i>${b.status ?? 'Idle'}</div>
       <dl class="stats">${rows.join('')}</dl>
-      ${b.type === 'pod' || b.type === 'excavator' || b.type === 'reactor' ? `<div class="desc">${t.desc}</div>` : ''}
+      ${b.type === 'pod' || b.type === 'excavator' || b.type === 'reactor' || b.type === 'shipyard' ? `<div class="desc">${t.desc}</div>` : ''}
       ${extra}${upg2}
       <div class="actions">
         ${next && upCost ? `<button class="btn primary" data-act="upgrade" data-arg="${b.id}" ${canUp ? '' : 'disabled'}>Upgrade</button>` : ''}
         ${t.buffer !== undefined && b.buffer >= 1 ? `<button class="btn" data-act="collect" data-arg="${b.id}">Collect</button>` : ''}
         ${b.type !== 'pod' ? `<button class="btn ghost" data-act="toggle" data-arg="${b.id}">${b.enabled ? 'Disable' : 'Enable'}</button>` : ''}
-        ${!['pod', 'excavator', 'reactor'].includes(b.type) ? `<button class="btn ghost danger" data-act="decon" data-arg="${b.id}" title="Refunds 50% of base cost">Dismantle</button>` : ''}
+        ${!['pod', 'excavator', 'reactor', 'shipyard'].includes(b.type) ? `<button class="btn ghost danger" data-act="decon" data-arg="${b.id}" title="Refunds 50% of base cost">Dismantle</button>` : ''}
         <button class="btn ghost" data-act="closeInspect" style="margin-left:auto">Close</button>
       </div>`;
   }
@@ -513,6 +554,117 @@ export class UI {
     y = Math.max(70, Math.min(window.innerHeight - h - 130, y));
     el.style.left = Math.max(10, x) + 'px';
     el.style.top = y + 'px';
+  }
+
+  // ------------------------------------------------ flight
+  flightStart() { $('hud').classList.add('flying'); this.flightHud.show(true); this.closeModals(); }
+  flightEnd() { $('hud').classList.remove('flying'); this.flightHud.show(false); this.refreshAll(); }
+
+  banner(k: string, n: string, u = '') {
+    const el = $('banner');
+    el.innerHTML = `<div class="k">${esc(k.toUpperCase())}</div><div class="n">${esc(n)}</div><div class="line"></div>${u ? `<div class="u">${esc(u)}</div>` : ''}`;
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+  }
+
+  // ------------------------------------------------ shipyard
+  openShipyard(refresh = false) {
+    const g = this.game, s = g.s;
+    if (refresh && this.modal !== 'shipyard') return;
+    const ship = s.ship;
+    const st = shipStats(ship);
+    const key = JSON.stringify([ship, Math.floor(s.res.alloy), Math.floor(s.res.crystal), Math.floor(s.res.ore), Math.floor(s.res.data), Math.floor(s.res.fuel), s.research.length]);
+    if (refresh && key === this.shipyardKey) return;
+    this.shipyardKey = key;
+    const scroll = document.querySelector('.sy-slots')?.scrollTop ?? 0;
+    const stat = (label: string, v: number, max: number, txt: string) => `<div class="sy-stat"><span class="label">${label}</span><div class="bar"><i style="width:${Math.min(100, (v / max) * 100)}%"></i></div><span class="mono">${txt}</span></div>`;
+    const thrustSec = st.burn ? st.fuelCap / (st.burn * 0.5) : 0;
+    const slots = SLOTS.map((slot) => {
+      const cur = moduleIn(ship, slot);
+      const opts = MODULES.filter((m) => m.slot === slot).map((m) => {
+        const chk = canInstall(s, m.id);
+        const chips: string[] = [];
+        if (m.thrust) chips.push(`${m.thrust} kN`); if (m.maxSpeed) chips.push(`${(m.maxSpeed * 110 / 1000).toFixed(1)} km/s`); if (m.burn) chips.push(`burn ${m.burn}/s`);
+        if (m.fuel) chips.push(`${m.fuel} propellant`); if (m.cargo) chips.push(`${m.cargo} cargo`); if (m.heat) chips.push(`heat rating ${m.heat}`);
+        if (m.scan) chips.push('sub-noise band'); if (m.autopilot) chips.push('autopilot'); if (m.hull) chips.push(`hull ${m.hull}`);
+        chips.push(`${m.mass} t`);
+        const lockTxt = chk === 'research' ? `Requires research: ${RESEARCH_BY_ID[m.requires!]?.name ?? m.requires}` : chk === 'blueprint' ? 'Blueprint not found' : chk === 'noframe' ? 'Install a frame first' : chk === 'away' ? 'Ship must be docked here' : '';
+        const btn = chk === 'installed' ? '<span class="inst">Installed</span>' : lockTxt ? `<span class="lock">${lockTxt}</span>` : `<button class="btn ${chk === 'ok' ? 'primary' : ''}" data-act="install" data-arg="${m.id}" ${chk === 'ok' ? '' : 'disabled'}>${cur ? 'Swap' : 'Install'}</button>`;
+        return `<div class="mod ${chk === 'installed' ? 'on' : ''} ${lockTxt ? 'locked' : ''}"><div class="mh"><b>${m.name}</b>${btn}</div><div class="md">${m.desc}</div><div class="chips">${chips.map((c) => `<span>${c}</span>`).join('')}</div>${chk !== 'installed' && !lockTxt ? costHtml(s, m.cost) : ''}</div>`;
+      }).join('');
+      return `<div class="slot"><div class="sh"><span class="label">${SLOT_INFO[slot].name}${SLOT_INFO[slot].required ? ' <em>required</em>' : ''}</span><span class="sd">${SLOT_INFO[slot].desc}</span></div>${opts}</div>`;
+    }).join('');
+    const chk = canLaunch(s);
+    const docked = !!ship && !ship.site;
+    const html = `<div class="modal shipyard"><header><div><h2>Launch Complex</h2><div class="sub">Spacecraft EX-1 · ${!ship ? 'no frame' : ship.site ? 'landed elsewhere' : st.flightReady ? 'flight-ready' : 'assembly incomplete'}</div></div><button class="x" data-act="close">×</button></header>
+      <div class="body sy-wrap">
+        <div class="sy-left">
+          <canvas id="sy-canvas" width="760" height="560"></canvas>
+          <div class="sy-stats">
+            ${stat('Acceleration', st.accel, 6, st.thrust ? (st.accel * 10).toFixed(1) + ' m/s²' : '—')}
+            ${stat('Top speed', st.maxSpeed, 120, st.maxSpeed ? (st.maxSpeed * 110 / 1000).toFixed(1) + ' km/s' : '—')}
+            ${stat('Endurance', thrustSec, 500, thrustSec ? Math.round(thrustSec) + ' s thrust' : '—')}
+            ${stat('Cargo', st.cargoCap, 120, st.cargoCap ? String(st.cargoCap) : 'none')}
+            ${stat('Heat rating', st.heat, 2, st.heat ? ['—', 'Ceramic', 'Refractory'][st.heat] : 'unshielded')}
+            ${stat('Mass', st.mass, 16, ship ? st.mass.toFixed(1) + ' t' : '—')}
+          </div>
+        </div>
+        <div class="sy-slots">${slots}</div>
+      </div>
+      <div class="sy-foot">
+        <div class="g"><div class="label">Propellant</div><div class="bar fuel"><i style="width:${st.fuelCap && ship ? (ship.fuel / st.fuelCap) * 100 : 0}%"></i></div>
+          <div class="sm mono">${ship ? Math.floor(ship.fuel) : 0} / ${st.fuelCap} · colony store ${Math.floor(s.res.fuel)}</div>
+          <button class="btn" data-act="refuel" ${docked && s.res.fuel >= 1 && ship!.fuel < st.fuelCap ? '' : 'disabled'}>Refuel</button></div>
+        <div class="g"><div class="label">Hull</div><div class="bar hull"><i style="width:${ship ? ship.hull * 100 : 0}%"></i></div>
+          <div class="sm mono">${ship ? Math.round(ship.hull * 100) : 0}%${ship && ship.hull < 1 ? ` · repair ${repairCost(ship).alloy} alloy` : ''}</div>
+          <button class="btn" data-act="repair" ${docked && ship!.hull < 1 && s.res.alloy >= (repairCost(ship!).alloy ?? 0) ? '' : 'disabled'}>Repair</button></div>
+        <div class="g"><div class="label">Cargo</div><div class="sm mono" style="margin-top:.5em">${ship ? Math.floor(cargoTotal(ship)) : 0} / ${st.cargoCap}</div></div>
+        <div class="launch"><div class="sm ${chk === 'ok' ? 'ok' : ''}">${LAUNCH_MSG[chk]}${chk === 'fuel' ? ` (have ${Math.floor(ship?.fuel ?? 0)})` : ''}</div>
+          <button class="btn quantum big" data-act="launch" ${chk === 'ok' && docked ? '' : 'disabled'}>Board &amp; launch</button></div>
+      </div></div>`;
+    if (this.modal === 'shipyard') {
+      const back = $('modal-root').firstElementChild as HTMLElement;
+      back.innerHTML = html;
+    } else this.openModal('shipyard', html);
+    const sl = document.querySelector('.sy-slots'); if (sl) sl.scrollTop = scroll;
+    this.drawBlueprint();
+    void LAUNCH_FUEL;
+  }
+
+  private drawBlueprint() {
+    const c = document.getElementById('sy-canvas') as HTMLCanvasElement | null;
+    if (!c) return;
+    const g = c.getContext('2d')!, s = this.game.s, W = c.width, H = c.height;
+    g.fillStyle = '#071820'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = 'rgba(127,243,255,0.07)'; g.lineWidth = 1;
+    for (let x = 0; x < W; x += 20) { g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); g.stroke(); }
+    for (let y = 0; y < H; y += 20) { g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); g.stroke(); }
+    g.strokeStyle = 'rgba(127,243,255,0.16)';
+    for (let x = 0; x < W; x += 100) { g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); g.stroke(); }
+    for (let y = 0; y < H; y += 100) { g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); g.stroke(); }
+    const mods = s.ship?.modules ?? {};
+    const k = 4.4, cx = W * 0.5, base = H * 0.84;
+    g.save(); g.translate(cx, base); g.scale(k, k);
+    drawShip2D(g, 0, 0, mods, { t: this.game.time, throttle: 0, legs: 1 });
+    g.restore();
+    // callouts
+    g.font = '500 13px "Chakra Petch", sans-serif';
+    const call = (x: number, y: number, tx: number, ty: number, label: string, on: boolean) => {
+      g.strokeStyle = on ? 'rgba(127,243,255,0.75)' : 'rgba(127,243,255,0.25)'; g.fillStyle = on ? '#bff8ff' : 'rgba(127,243,255,0.4)';
+      g.beginPath(); g.moveTo(cx + x * k, base + y * k); g.lineTo(tx, ty); g.lineTo(tx + (tx < cx ? -14 : 14), ty); g.stroke();
+      g.beginPath(); g.arc(cx + x * k, base + y * k, 3, 0, 7); g.fill();
+      g.textAlign = tx < cx ? 'right' : 'left';
+      g.fillText(label, tx + (tx < cx ? -18 : 18), ty + 4);
+    };
+    const nm = (slot: keyof typeof mods, empty: string) => (mods[slot] ? MODULE_BY_ID[mods[slot]!].name : empty);
+    call(0, -70, W * 0.78, 70, nm('frame', 'FRAME — empty'), !!mods.frame);
+    call(0, -82, W * 0.24, 50, nm('shield', 'heat shield — none'), !!mods.shield);
+    call(-21, -64, W * 0.18, 130, nm('scanner', 'scanner — none'), !!mods.scanner);
+    call(14, -32, W * 0.82, 200, nm('tank', 'TANK — empty'), !!mods.tank);
+    call(17, -24, W * 0.84, 300, nm('cargo', 'cargo — none'), !!mods.cargo);
+    call(-14, -30, W * 0.16, 260, nm('avionics', 'avionics — none'), !!mods.avionics);
+    call(0, -8, W * 0.2, 400, nm('engine', 'ENGINE — empty'), !!mods.engine);
+    g.textAlign = 'left'; g.fillStyle = 'rgba(127,243,255,0.5)'; g.font = '500 11px "IBM Plex Mono", monospace';
+    g.fillText('EX-1 · GENERAL ARRANGEMENT · SIDE ELEVATION', 16, H - 16);
   }
 
   // ------------------------------------------------ toasts, floats, banner, transmissions
@@ -615,25 +767,26 @@ export class UI {
     if (sel) this.researchSel = sel;
     if (!this.researchSel) this.researchSel = RESEARCH.find((r) => researchState(s, r.id) === 'available')?.id ?? RESEARCH[0].id;
     const colW = 162, rowH = 96;
-    const branchColor: Record<string, string> = { energy: '#7ff3ff', industry: '#d39a6a', logistics: '#ffb35a', science: '#b6a4ff', relic: '#f2cf7a' };
-    const nodes = RESEARCH.map((r) => {
+    const branchColor: Record<string, string> = { energy: '#7ff3ff', industry: '#d39a6a', logistics: '#ffb35a', science: '#b6a4ff', relic: '#f2cf7a', space: '#ff9a6a' };
+    const nodes = RESEARCH.filter((r) => r.branch !== 'space' || s.prestige.rebirths > 0).map((r) => {
       const st = researchState(s, r.id);
       const x = r.pos[0] * colW + 8, y = r.pos[1] * rowH + 12;
       return `<div class="rnode ${st} ${r.major ? 'major' : ''}" id="rn-${r.id}" data-act="rsel" data-arg="${r.id}" data-hover="rnode" style="left:${x}px;top:${y}px">
         <i class="br" style="background:${branchColor[r.branch]}"></i><div class="rn">${r.name}</div>
         <div class="rc">${st === 'done' ? 'Complete' : st === 'gated' ? `<span style="color:var(--amber)">${r.gate!.text}</span>` : costHtml(s, r.cost)}</div></div>`;
     }).join('');
-    const lines = RESEARCH.flatMap((r) => r.requires.map((q) => {
+    const lines = RESEARCH.filter((r) => r.branch !== 'space' || s.prestige.rebirths > 0).flatMap((r) => r.requires.map((q) => {
       const a = RESEARCH_BY_ID[q];
       const x1 = a.pos[0] * colW + 8 + 140, y1 = a.pos[1] * rowH + 12 + 30, x2 = r.pos[0] * colW + 8, y2 = r.pos[1] * rowH + 12 + 30;
       const done = hasResearch(s, q);
       return `<path d="M${x1} ${y1} C ${x1 + 14} ${y1}, ${x2 - 14} ${y2}, ${x2} ${y2}" fill="none" stroke="${done ? 'rgba(235,230,220,.38)' : 'rgba(235,230,220,.12)'}" stroke-width="1.2"/>`;
     })).join('');
-    const W = 7 * colW + 20, H = 4 * rowH + 30;
+    const vis = RESEARCH.filter((r) => r.branch !== 'space' || s.prestige.rebirths > 0);
+    const W = (Math.max(...vis.map((r) => r.pos[0])) + 1) * colW + 20, H = (Math.max(...vis.map((r) => r.pos[1])) + 1) * rowH + 30;
     this.openModal('research', `<div class="modal datapad"><header><div><h2>Datapad</h2><div class="sub">Research · ${s.research.length} / ${RESEARCH.length} complete · <span style="color:var(--data)">${fmt(s.res.data)} data</span></div></div><button class="x" data-act="close">×</button></header>
       <div class="body"><div class="dp-wrap"><div class="dp-tree" style="min-width:${W}px;height:${H}px"><svg width="${W}" height="${H}">${lines}</svg>${nodes}</div>
       <div class="dp-side" id="dp-side"></div></div>
-      <div class="dp-legend"><span style="color:#7ff3ff">Energy</span><span style="color:#d39a6a">Industry</span><span style="color:#ffb35a">Logistics</span><span style="color:#b6a4ff">Science</span><span style="color:#f2cf7a">Relic</span><span style="color:var(--violet)">◆ Breakthrough</span></div></div></div>`);
+      <div class="dp-legend"><span style="color:#7ff3ff">Energy</span><span style="color:#d39a6a">Industry</span><span style="color:#ffb35a">Logistics</span><span style="color:#b6a4ff">Science</span><span style="color:#f2cf7a">Relic</span>${s.prestige.rebirths > 0 ? '<span style="color:#ff9a6a">Space</span>' : ''}<span style="color:var(--violet)">◆ Breakthrough</span></div></div></div>`);
     this.renderResearchSide();
     this.markSel();
     this.updateResearchAfford();

@@ -1,7 +1,8 @@
 import type { BuildingType } from '../data/buildings';
 import type { ResId } from '../data/resources';
+import type { Slot } from '../data/ship';
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 export const TILE = 32;
 
 export interface Building {
@@ -23,6 +24,29 @@ export interface Building {
   status?: string;
   /** Last effective production rate. */
   rate?: number;
+}
+
+export interface ShipState {
+  modules: Partial<Record<Slot, string>>;
+  fuel: number;
+  cargo: Partial<Record<ResId, number>>;
+  /** Hull integrity 0..1. Hard landings and failed entries dent it; repaired at the Launch Complex. */
+  hull: number;
+  /** World position when landed away from the pad; null = docked at the Launch Complex. */
+  site: { x: number; y: number } | null;
+}
+
+/** Persistent knowledge of space (survives Rebirth). */
+export interface SpaceState {
+  /** Points of interest and bodies discovered/visited. */
+  found: string[];
+  flights: number;
+  /** Highest milestone of the expedition objective track. */
+  track: number;
+  /** Asteroid index → amount mined this cycle (cleared on Rebirth). */
+  mined: Record<number, number>;
+  /** Where the Launch Complex stood (Drydock Memory rebuilds it there). */
+  padAt?: { tx: number; ty: number };
 }
 
 export interface PrestigeState {
@@ -66,11 +90,14 @@ export interface GameState {
   lastSave: number;
   /** Base64 bitset of explored tiles (persists across cycles). */
   explored?: string;
+  /** The colony's spacecraft (null until a frame is assembled). Lost on Rebirth unless Drydock is owned. */
+  ship: ShipState | null;
+  space: SpaceState;
   /** Optional: Veil Shard text has been shown etc. */
   seenIntro?: boolean;
 }
 
-const zeroRes = (): Record<ResId, number> => ({ ore: 0, crystal: 0, alloy: 0, data: 0, relic: 0 });
+const zeroRes = (): Record<ResId, number> => ({ ore: 0, crystal: 0, alloy: 0, data: 0, relic: 0, fuel: 0 });
 
 export function newPrestige(): PrestigeState {
   return { shards: 0, totalShards: 0, rebirths: 0, upgrades: {}, echo: [], bestRunTime: 0 };
@@ -97,7 +124,13 @@ export function newGameState(seed = 7319): GameState {
     prestige: newPrestige(),
     run: { produced: zeroRes(), manualMined: 0, scans: 0 },
     lastSave: Date.now(),
+    ship: null,
+    space: newSpace(),
   };
+}
+
+export function newSpace(): SpaceState {
+  return { found: [], flights: 0, track: 0, mined: {} };
 }
 
 export function upg(s: GameState, id: string): number {

@@ -16,6 +16,10 @@ export class AudioEngine {
   night = 0;
   intensity = 0; // musical intensity 0..1 (colony size)
   private lastSfx = new Map<string, number>();
+  // flight
+  private eng: { rumble: GainNode; roarF: BiquadFilterNode; roar: GainNode; whine: OscillatorNode; whineG: GainNode; air: GainNode; airF: BiquadFilterNode; plasma: GainNode } | null = null;
+  /** 0 = surface ambience, 1 = vacuum (wind and birdsong-like chimes fade out). */
+  space = 0;
 
   start() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
@@ -65,6 +69,52 @@ export class AudioEngine {
     lp.connect(this.hum).connect(this.ambient);
   }
 
+  /** Lazily build the flight sound graph (kept silent when not flying). */
+  private ensureEngine() {
+    if (this.eng || !this.ctx) return;
+    const ctx = this.ctx;
+    const mk = (type: BiquadFilterType, f: number, q: number) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
+    const src = () => { const s = ctx.createBufferSource(); s.buffer = this.noise; s.loop = true; s.start(0, Math.random() * 1.5); return s; };
+    const rumble = ctx.createGain(); rumble.gain.value = 0;
+    src().connect(mk('lowpass', 90, 0.7)).connect(rumble).connect(this.sfx);
+    const roarF = mk('bandpass', 500, 0.5); const roar = ctx.createGain(); roar.gain.value = 0;
+    src().connect(roarF).connect(roar).connect(this.sfx);
+    const whine = ctx.createOscillator(); whine.type = 'sawtooth'; whine.frequency.value = 180;
+    const whineG = ctx.createGain(); whineG.gain.value = 0;
+    whine.connect(mk('lowpass', 900, 1)).connect(whineG).connect(this.sfx); whine.start();
+    const airF = mk('bandpass', 700, 0.8); const air = ctx.createGain(); air.gain.value = 0;
+    src().connect(airF).connect(air).connect(this.ambient);
+    const plasma = ctx.createGain(); plasma.gain.value = 0;
+    src().connect(mk('highpass', 1800, 0.6)).connect(plasma).connect(this.sfx);
+    this.eng = { rumble, roarF, roar, whine, whineG, air, airF, plasma };
+  }
+
+  /**
+   * Continuous flight mix. throttle 0..1, atmo = air density 0..1 (1 at the ground, 0 in space),
+   * turbulence 0..1, plasma 0..1 (re-entry), ion = soft electric drive.
+   */
+  flight(throttle: number, atmo: number, turbulence: number, plasma: number, ion: boolean) {
+    if (!this.ctx) return;
+    this.ensureEngine();
+    const e = this.eng!, t = this.ctx.currentTime;
+    // in vacuum you hear the engine through the hull: muffled, low
+    const inAir = 0.35 + 0.65 * atmo;
+    e.rumble.gain.setTargetAtTime(throttle * (ion ? 0.25 : 0.9) * (0.6 + 0.4 * atmo), t, 0.08);
+    e.roar.gain.setTargetAtTime(throttle * (ion ? 0.05 : 0.5) * inAir, t, 0.08);
+    e.roarF.frequency.setTargetAtTime(250 + 900 * atmo * throttle + 120 * Math.random(), t, 0.1);
+    e.whineG.gain.setTargetAtTime(ion ? throttle * 0.05 : throttle * 0.012, t, 0.15);
+    e.whine.frequency.setTargetAtTime((ion ? 320 : 120) + throttle * (ion ? 380 : 90), t, 0.2);
+    e.air.gain.setTargetAtTime(Math.min(1.2, turbulence * 0.9 + atmo * 0.08 * throttle), t, 0.15);
+    e.airF.frequency.setTargetAtTime(400 + turbulence * 900 + Math.random() * 200, t, 0.1);
+    e.plasma.gain.setTargetAtTime(plasma * 0.55, t, 0.1);
+  }
+
+  flightOff() {
+    if (!this.eng || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    for (const g of [this.eng.rumble, this.eng.roar, this.eng.whineG, this.eng.air, this.eng.plasma]) g.gain.setTargetAtTime(0, t, 0.3);
+  }
+
   private impulse(sec: number): AudioBuffer {
     const ctx = this.ctx!;
     const len = ctx.sampleRate * sec;
@@ -90,16 +140,16 @@ export class AudioEngine {
     const ctx = this.ctx;
     if (!ctx || muted) return;
     const t = ctx.currentTime;
-    this.wind.frequency.setTargetAtTime(300 + 250 * Math.sin(t * 0.13) + 120 * Math.sin(t * 0.41), t, 0.5);
-    this.windGain.gain.setTargetAtTime(0.25 + 0.15 * Math.sin(t * 0.07) + this.night * 0.1, t, 0.8);
+    this.wind.frequency.setTargetAtTime(400 + 220 * Math.sin(t * 0.13) + 110 * Math.sin(t * 0.41), t, 0.5);
+    this.windGain.gain.setTargetAtTime((0.25 + 0.15 * Math.sin(t * 0.07) + this.night * 0.1) * (1 - this.space), t, 0.8);
     this.hum.gain.setTargetAtTime(Math.min(0.5, machineProximity * 0.12), t, 0.3);
-    if (t > this.nextChime) {
+    if (t > this.nextChime && this.space < 0.5) {
       this.nextChime = t + 2.5 + Math.random() * 6;
       this.bell(midi(84 + PENTA[Math.floor(Math.random() * 6)]), 0.03 + Math.random() * 0.03, this.ambient, 4);
     }
     if (t > this.nextChord) {
       this.nextChord = t + 9;
-      const roots = this.night > 0.5 ? [45, 41, 43, 40] : [50, 46, 48, 45];
+      const roots = this.space > 0.5 ? [38, 43, 36, 41] : this.night > 0.5 ? [45, 41, 43, 40] : [50, 46, 48, 45];
       const r = roots[this.chord++ % roots.length];
       for (const iv of [0, 7, 12, 15 + (this.chord % 2 ? 2 : 0)]) this.pad(midi(r + iv), 10, 0.022);
     }
@@ -152,7 +202,7 @@ export class AudioEngine {
   play(name: string) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    const min: Record<string, number> = { mine: 0.09, collect: 0.06, step: 0.2, deliver: 0.15 };
+    const min: Record<string, number> = { mine: 0.09, collect: 0.06, step: 0.2, deliver: 0.15, laser: 0.08, beep: 0.15, alarm: 0.9, channel: 0.4 };
     if (now - (this.lastSfx.get(name) ?? -9) < (min[name] ?? 0.03)) return;
     this.lastSfx.set(name, now);
     switch (name) {
@@ -181,6 +231,14 @@ export class AudioEngine {
         this.tone(40, 8, 0.25, 'sine', 120);
         break;
       }
+      case 'ignite': this.noiseHit(1.4, 0.9, 120, 0.7, 0, 'lowpass'); this.tone(48, 1.2, 0.35, 'sine', 32); this.noiseHit(0.25, 0.4, 2400, 1); break;
+      case 'hatch': this.noiseHit(0.5, 0.35, 300, 1.2, 0, 'lowpass'); this.tone(90, 0.4, 0.15, 'square', 60); this.tone(1400, 0.06, 0.04, 'sine', undefined, 0.45); break;
+      case 'beep': this.tone(1320, 0.07, 0.05, 'sine'); this.tone(1760, 0.07, 0.04, 'sine', undefined, 0.09); break;
+      case 'alarm': this.tone(880, 0.16, 0.07, 'square', 660); this.tone(880, 0.16, 0.07, 'square', 660, 0.25); break;
+      case 'thump': this.noiseHit(0.5, 0.8, 90, 0.8, 0, 'lowpass'); this.tone(60, 0.4, 0.3, 'sine', 35); break;
+      case 'orbit': [0, 7, 14, 19, 24].forEach((n, i) => this.bell(midi(57 + n), 0.07, this.music, 6 + i)); this.tone(36, 4, 0.18, 'sine', 30); break;
+      case 'laser': this.tone(2200 + Math.random() * 300, 0.09, 0.02, 'sawtooth', 1800); break;
+      case 'channel': this.tone(220, 0.5, 0.05, 'sine', 440); this.bell(midi(81), 0.03, this.sfx, 1); break;
       case 'collapse': this.noiseHit(3, 0.8, 80, 0.5, 0, 'lowpass'); this.tone(80, 3, 0.4, 'sine', 25); [0, 7, 12, 19, 24, 31].forEach((n, i) => this.bell(midi(72 + n), 0.07, this.sfx, 6)); break;
     }
   }

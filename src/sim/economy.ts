@@ -87,7 +87,12 @@ export function researchState(s: GameState, id: string): 'done' | 'available' | 
   if (hasResearch(s, id)) return 'done';
   const r = RESEARCH_BY_ID[id];
   if (!r.requires.every((q) => hasResearch(s, q))) return 'locked';
-  if (r.gate && !s.flags[r.gate.flag]) return 'gated';
+  if (r.gate) {
+    const g = r.gate;
+    if (g.flag && !s.flags[g.flag]) return 'gated';
+    if (g.rebirths && s.prestige.rebirths < g.rebirths) return 'gated';
+    if (g.found && !s.space.found.includes(g.found)) return 'gated';
+  }
   return 'available';
 }
 
@@ -250,7 +255,7 @@ function aggregateHaul(s: GameState, dt: number, ctx: EconContext) {
 
 /** Total rates per resource (net), for HUD display. */
 export function netRates(s: GameState, ctx: EconContext): Record<ResId, number> {
-  const out: Record<ResId, number> = { ore: 0, crystal: 0, alloy: 0, data: 0, relic: 0 };
+  const out: Record<ResId, number> = { ore: 0, crystal: 0, alloy: 0, data: 0, relic: 0, fuel: 0 };
   const pm = prodMult(s);
   for (const b of s.buildings) {
     if (b.build < 1 || !b.enabled) continue;

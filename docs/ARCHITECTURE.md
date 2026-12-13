@@ -2,7 +2,7 @@
 
 ## Engine decision
 
-**TypeScript + Vite, custom Canvas 2D renderer for planetary play; Three.js planned for 3D spaceflight (Phase 3).**
+**TypeScript + Vite, custom Canvas 2D renderer for planetary play; Three.js for 3D spaceflight.**
 
 Why:
 - *Visual control.* Every sprite (terrain, flora, machinery, actors) is drawn procedurally at load time or per frame, so art direction, tier-based building evolution and lighting are fully under our control, with no licensing risk. A lighting pass (darkness layer with light cut-outs plus additive bloom), colour grading, particles and weather run on top.
@@ -25,6 +25,8 @@ src/
   audio/     procedural WebAudio engine (ambience, generative score, SFX)
   save/      versioned, checksummed, rotating-slot saves + import/export
   input/     keyboard / mouse / gamepad, rebindable actions
+  flight/    physics.ts (pure flight model, unit-tested), director.ts (flight orchestration), space3d.ts (Three.js scene),
+             shipmesh.ts (modular 3D ship), textures.ts (procedural planet/nebula maps)
   game.ts    orchestration: loop, interaction, construction, research, rebirth flow
 tests/       unit tests + pacing bot
 ```
@@ -36,10 +38,19 @@ tests/       unit tests + pacing bot
 - Hauler drones are simulated individually while you play, so you can watch them fly. Offline, they collapse into a throughput model based on round-trip distance.
 - Rendering only touches visible chunks and props. Props use a spatial grid. Ground chunks are rendered once into an LRU cache.
 
+## Flight
+
+- `flight/physics.ts` has no DOM or Three.js dependency. It steps one `FlightState` through ascent → space → entry → descent → landed and emits events. Tests fly real routes: orbit on launch fuel, autopilot to a fixed and to an orbiting target, an entry corridor, and soft and hard landings.
+- **Ascent and descent** reuse the 2D planet renderer. Zoom follows altitude (`altZoom`). A progressively built `FarMap` (a 1024² map of the world plus margins, with a feathered edge, over a 512² whole-disc texture) stands in for the ground chunks once zoomed out.
+- **Space and entry** render in a separate WebGL canvas. The 2D canvas is idle while the 3D scene is active.
+- The director keeps its own system clock, so orbits and asteroid drift freeze while the flight is paused.
+
 ## Adding content
 
 - **A building:** add an entry to `data/buildings.ts` (tiers, costs, IO, power) and a drawer in `render/buildings.ts`. Placement, costs, inspector, build bar and economy pick it up automatically.
 - **A research node:** add it to `data/research.ts`. The Datapad lays it out from `pos`.
+- **A ship module:** add it to `data/ship.ts` (slot, stats, cost, required research or blueprint). Stats, the shipyard, the 2D sprite (`render/ship2d.ts`) and the 3D mesh (`flight/shipmesh.ts`) read the module ids.
+- **A space destination:** add it to `BODIES` or `POIS` in `data/system.ts` and handle its completion in `director.completePoi`.
 - **A Lattice node:** add it to `data/upgrades.ts` and read it with `upg(state, id)` wherever it applies.
 - **A planet:** `worldgen.ts` takes a seed and a palette and returns `WorldData`. Planets are designed to become a `PlanetDef` (palette, field shaping, nodes, props, hazards) in Phase 4.
 

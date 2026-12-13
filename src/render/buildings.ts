@@ -3,6 +3,7 @@ import type { Building, GameState } from '../core/state';
 import { TILE } from '../core/state';
 import { tierDef } from '../sim/economy';
 import { PAL } from './palette';
+import { drawShipShadow, drawShip2D, type Mods } from './ship2d';
 
 type G = CanvasRenderingContext2D;
 
@@ -14,6 +15,8 @@ export interface DrawCtx {
   sun: number;
   energyFrac: number;
   state: GameState;
+  /** Draw the colony ship standing on the Launch Complex. */
+  shipOnPad?: boolean;
 }
 
 // ---------- primitives ----------
@@ -456,7 +459,122 @@ const reactor: Drawer = (g, x, y, W, H, b, c) => {
   }
 };
 
-const DRAWERS: Record<string, Drawer> = { pod, rig, harvester, solar, smelter, dronebay, lab, battery, excavator, reactor };
+
+const refinery: Drawer = (g, x, y, W, H, b, c) => {
+  const t = c.t, tier = b.tier;
+  const on = b.status === 'Operating' || b.status === 'Underpowered';
+  pad(g, x, y, W, H, tier);
+  const colH = tier === 1 ? 50 : tier === 2 ? 70 : 64;
+  const cx = x + W * 0.32, base = y + H * 0.74;
+  shadowBox(g, cx - 9, base - 6, 18, 10, colH, c, 0.28);
+  shadowEllipse(g, x + W * 0.7, y + H * 0.7, 12, 6, 22, c, 0.3);
+  // spherical / cylindrical propellant store
+  if (tier === 1) {
+    const gr = g.createRadialGradient(x + W * 0.68 - 4, y + H * 0.56 - 4, 2, x + W * 0.7, y + H * 0.58, 14);
+    gr.addColorStop(0, '#f4ece2'); gr.addColorStop(1, '#a3593a');
+    g.fillStyle = gr; g.beginPath(); g.arc(x + W * 0.7, y + H * 0.58, 12, 0, 7); g.fill();
+    g.strokeStyle = PAL.steelDark; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(x + W * 0.62, y + H * 0.66); g.lineTo(x + W * 0.6, y + H * 0.84); g.moveTo(x + W * 0.78, y + H * 0.66); g.lineTo(x + W * 0.8, y + H * 0.84); g.stroke();
+  } else {
+    for (const [ox, h] of [[0.64, 30], [0.82, 24]] as const) cylinder(g, x + W * ox, y + H * 0.84, 7, h, '#e8ded2', '#8f4f36', '#f4ece2');
+  }
+  // cracking column
+  if (tier === 3) {
+    cylinder(g, cx, base, 9, colH, '#5a5470', '#2a2638', '#7a72a0');
+    const ph = 0.5 + 0.5 * Math.sin(t * 5);
+    const gr = g.createLinearGradient(0, base - colH, 0, base);
+    gr.addColorStop(0, 'rgba(200,170,255,0)'); gr.addColorStop(0.5, `rgba(200,170,255,${on ? 0.5 + ph * 0.4 : 0.15})`); gr.addColorStop(1, 'rgba(200,170,255,0)');
+    g.fillStyle = gr; g.fillRect(cx - 3, base - colH, 6, colH);
+  } else {
+    cylinder(g, cx, base, 8, colH, '#b9b2a8', '#5c5650', '#d8d2c6');
+    g.fillStyle = PAL.steelDark; for (let i = 1; i < (tier === 2 ? 6 : 4); i++) g.fillRect(cx - 8.5, base - i * 12, 17, 1.6);
+    g.fillStyle = 'rgba(255,154,106,0.85)'; g.fillRect(cx - 8, base - colH * 0.5, 16, 2);
+  }
+  // pipe to tank
+  g.strokeStyle = '#8a8478'; g.lineWidth = 2.5;
+  g.beginPath(); g.moveTo(cx + 8, base - colH * 0.35); g.lineTo(x + W * 0.6, base - colH * 0.35); g.lineTo(x + W * 0.62, y + H * 0.6); g.stroke();
+  // flare stack
+  const fx = cx, fy = base - colH - 6;
+  g.strokeStyle = '#6b6560'; g.lineWidth = 2; g.beginPath(); g.moveTo(fx, base - colH); g.lineTo(fx, fy); g.stroke();
+  if (on) {
+    g.save(); g.globalCompositeOperation = 'lighter';
+    const f = 6 + Math.sin(t * 17) * 1.5 + Math.sin(t * 7) * 1.5;
+    const gr = g.createRadialGradient(fx, fy - f * 0.6, 0, fx, fy - f * 0.6, f * 1.6);
+    gr.addColorStop(0, tier === 3 ? 'rgba(230,210,255,0.95)' : 'rgba(255,230,180,0.95)'); gr.addColorStop(1, tier === 3 ? 'rgba(160,110,255,0)' : 'rgba(255,110,50,0)');
+    g.fillStyle = gr; g.fillRect(fx - f * 2, fy - f * 3, f * 4, f * 4);
+    g.restore();
+  }
+  light(g, x + W * 0.88, y + H * 0.32, on ? '#ff9a6a' : '#553', Math.sin(t * 2.4) > 0, 1.8);
+};
+
+const shipyard: Drawer = (g, x, y, W, H, b, c) => {
+  const t = c.t;
+  const pcx = x + W * 0.52, pcy = y + H * 0.6;
+  // blast pad: scorched concrete disc with hazard ring
+  g.fillStyle = 'rgba(58,56,66,0.95)';
+  g.beginPath(); g.ellipse(pcx, pcy, W * 0.42, H * 0.3, 0, 0, 7); g.fill();
+  const sc = g.createRadialGradient(pcx, pcy, 2, pcx, pcy, W * 0.36);
+  sc.addColorStop(0, 'rgba(14,10,10,0.6)'); sc.addColorStop(1, 'rgba(14,10,10,0)');
+  g.fillStyle = sc; g.beginPath(); g.ellipse(pcx, pcy, W * 0.4, H * 0.28, 0, 0, 7); g.fill();
+  g.save();
+  g.setLineDash([7, 6]); g.lineDashOffset = 0;
+  g.strokeStyle = 'rgba(255,179,90,0.7)'; g.lineWidth = 2.5;
+  g.beginPath(); g.ellipse(pcx, pcy, W * 0.36, H * 0.25, 0, 0, 7); g.stroke();
+  g.restore();
+  g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 1;
+  g.beginPath(); g.ellipse(pcx, pcy, W * 0.42, H * 0.3, 0, 0, 7); g.stroke();
+  // landing lights around the ring
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const on = Math.floor(t * 4) % 8 === i || c.sun < 0.4;
+    light(g, pcx + Math.cos(a) * W * 0.39, pcy + Math.sin(a) * H * 0.275, on ? '#7ff3ff' : '#2b4f55', true, 1.8);
+  }
+  // fuel line + tank (right)
+  const tx = x + W * 0.9, ty = y + H * 0.38;
+  cylinder(g, tx, ty + 18, 9, 26, '#e8ded2', '#8f4f36', '#f4ece2');
+  g.strokeStyle = '#8a8478'; g.lineWidth = 2.5;
+  g.beginPath(); g.moveTo(tx - 8, ty + 10); g.quadraticCurveTo(x + W * 0.74, ty + 20, pcx + 18, pcy - 6); g.stroke();
+  // gantry tower (back-left), drawn before the ship so the ship stands in front
+  const gx = x + W * 0.18, gb = y + H * 0.52, gh = 104;
+  shadowBox(g, gx - 8, gb - 6, 16, 12, gh, c, 0.3);
+  g.strokeStyle = '#7d8494'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(gx - 7, gb); g.lineTo(gx - 7, gb - gh); g.moveTo(gx + 7, gb); g.lineTo(gx + 7, gb - gh); g.stroke();
+  g.lineWidth = 1;
+  for (let yy = 0; yy < gh; yy += 12) { g.beginPath(); g.moveTo(gx - 7, gb - yy); g.lineTo(gx + 7, gb - yy - 12); g.moveTo(gx + 7, gb - yy); g.lineTo(gx - 7, gb - yy - 12); g.stroke(); }
+  g.fillStyle = '#5b6170'; g.fillRect(gx - 9, gb - gh - 4, 18, 5);
+  // service arms swing away when the ship is ready
+  const ship = c.state.ship;
+  const docked = !!c.shipOnPad;
+  const armOut = docked ? 0 : 1;
+  g.strokeStyle = '#9aa1b0'; g.lineWidth = 2.5;
+  for (const yy of [40, 70]) {
+    const ax = gx + 8, ay = gb - yy;
+    const ex = ax + (pcx - 12 - ax) * (1 - 0.5 * armOut), ey = ay + (armOut ? -6 : 0);
+    g.beginPath(); g.moveTo(ax, ay); g.lineTo(ex, ey); g.stroke();
+  }
+  light(g, gx, gb - gh - 6, '#ff6a50', Math.sin(t * 2) > 0, 2.2);
+  // floodlight cones at night
+  if (c.sun < 0.5) {
+    g.save(); g.globalCompositeOperation = 'lighter';
+    const fg = g.createRadialGradient(pcx, pcy, 4, pcx, pcy, W * 0.5);
+    fg.addColorStop(0, `rgba(255,236,200,${0.18 * (1 - c.sun * 2)})`); fg.addColorStop(1, 'rgba(255,236,200,0)');
+    g.fillStyle = fg; g.fillRect(x - 20, y - 20, W + 40, H + 40);
+    g.restore();
+  }
+  // the ship itself
+  if (docked) {
+    const mods: Mods = ship?.modules ?? {};
+    drawShipShadow(g, pcx, pcy + 6, 0, c.sx, c.sy, c.sun);
+    drawShip2D(g, pcx, pcy + 8, mods, { t, throttle: 0, legs: 1 });
+    if (!mods.frame) {
+      // empty cradle: welding sparks to show work in progress
+      if (Math.sin(t * 9) > 0.2) { g.fillStyle = '#fff3c0'; g.fillRect(pcx - 2 + Math.sin(t * 13) * 6, pcy - 30 + Math.cos(t * 7) * 10, 2, 2); }
+    }
+  }
+  void b;
+};
+
+const DRAWERS: Record<string, Drawer> = { pod, rig, harvester, solar, smelter, dronebay, lab, battery, excavator, reactor, refinery, shipyard };
 
 export function drawBuilding(g: G, b: Building, c: DrawCtx, alpha = 1) {
   const def = BUILDINGS[b.type];
@@ -513,7 +631,7 @@ export function renderIcon(type: Building['type'], size = 56): HTMLCanvasElement
   g.scale(k, k);
   g.translate((span - W) / 2, (span - H) / 2 + 30);
   const fake: Building = { id: -1, type, tx: 0, ty: 0, tier: 1, buffer: 0, build: 1, enabled: true, progress: 0.6, status: 'Operating' };
-  const dc: DrawCtx = { t: 1.3, sx: 0.4, sy: 0.25, sun: 1, energyFrac: 0.7, state: { clock: 180, flags: {} } as unknown as GameState };
+  const dc: DrawCtx = { t: 1.3, sx: 0.4, sy: 0.25, sun: 1, energyFrac: 0.7, shipOnPad: true, state: { clock: 180, flags: {}, ship: { modules: { frame: 'skiff', engine: 'chem', tank: 'tankS' } } } as unknown as GameState };
   DRAWERS[type](g, 0, 0, W, H, fake, dc);
   return c;
 }
